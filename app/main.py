@@ -1,16 +1,29 @@
+import dotenv
+dotenv.load_dotenv()
+
+import os
 from fastapi import FastAPI, HTTPException, Response, Cookie
 from typing import Optional
 import uuid
+from itsdangerous import URLSafeSerializer, BadSignature
 
 from app.models import UserCreate, LoginRequest
 
 
 app = FastAPI()
 
+SECRET_KEY = os.getenv("AUTH_SECRET_KEY")
+serializer = URLSafeSerializer(SECRET_KEY)
+
 sessions = {}
 
 users_db = {
-    "user123": {"username": "user123", "password": "password123", "email": "user@example.com"}
+    "user123": {
+        "user_id": str(uuid.uuid4()),
+        "username": "user123",
+        "password": "password123",
+        "email": "user@example.com",
+    }
 }
 
 sample_products = [
@@ -86,14 +99,15 @@ async def login(credentials: LoginRequest, response: Response):
     if not user or user["password"] != credentials.password:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
-    session_token = str(uuid.uuid4())
-    sessions[session_token] = credentials.username
+    user_id = user["user_id"]
+    signed_value = serializer.dumps(user_id)
     
     response.set_cookie(
         key="session_token",
-        value=session_token,
+        value=signed_value,
         httponly=True,
-        secure=False
+        secure=False,
+        max_age=3600
     )
     
     return {"message": "Login successful"}
@@ -114,3 +128,24 @@ async def get_user(session_token: Optional[str] = Cookie(None)):
         "username": user["username"],
         "email": user["email"]
     }
+
+
+@app.get("/profile")
+async def get_profile(session_token: Optional[str] = Cookie(None)):
+    if not session_token:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    
+    try:
+        user_id = serializer.loads(session_token)
+    except BadSignature:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    
+    for username, user in users_db.items():
+        if user["user_id"] == user_id:
+            return {
+                "user_id": user["user_id"],
+                "username": user["username"],
+                "email": user["email"]
+            }
+    
+    raise HTTPException(status_code=401, detail="Unauthorized")
