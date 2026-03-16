@@ -5,6 +5,7 @@ import os
 from fastapi import FastAPI, HTTPException, Response, Cookie
 from typing import Optional
 import uuid
+import time
 from itsdangerous import URLSafeSerializer, BadSignature
 
 from app.models import UserCreate, LoginRequest
@@ -14,6 +15,9 @@ app = FastAPI()
 
 SECRET_KEY = os.getenv("AUTH_SECRET_KEY")
 serializer = URLSafeSerializer(SECRET_KEY)
+
+SESSION_TIMEOUT = 300
+RENEWAL_THRESHOLD = 180
 
 sessions = {}
 
@@ -100,14 +104,17 @@ async def login(credentials: LoginRequest, response: Response):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
     user_id = user["user_id"]
-    signed_value = serializer.dumps(user_id)
+    current_time = int(time.time())
+    
+    session_data = {"user_id": user_id, "timestamp": current_time}
+    signed_value = serializer.dumps(session_data)
     
     response.set_cookie(
         key="session_token",
         value=signed_value,
         httponly=True,
         secure=False,
-        max_age=3600
+        max_age=SESSION_TIMEOUT
     )
     
     return {"message": "Login successful"}
@@ -131,21 +138,50 @@ async def get_user(session_token: Optional[str] = Cookie(None)):
 
 
 @app.get("/profile")
-async def get_profile(session_token: Optional[str] = Cookie(None)):
+async def get_profile(session_token: Optional[str] = Cookie(None), response: Response = None):
     if not session_token:
         raise HTTPException(status_code=401, detail="Unauthorized")
     
     try:
-        user_id = serializer.loads(session_token)
+        session_data = serializer.loads(session_token)
     except BadSignature:
+        raise HTTPException(status_code=401, detail="Invalid session")
+    
+    user_id = session_data.get("user_id")
+    last_activity = session_data.get("timestamp")
+    
+    if not user_id or not last_activity:
+        raise HTTPException(status_code=401, detail="Invalid session")
+    
+    current_time = int(time.time())
+    time_elapsed = current_time - last_activity
+    
+    if time_elapsed >= SESSION_TIMEOUT:
+        raise HTTPException(status_code=401, detail="Session expired")
+    
+    user = None
+    for username, user_data in users_db.items():
+        if user_data["user_id"] == user_id:
+            user = user_data
+            break
+    
+    if not user:
         raise HTTPException(status_code=401, detail="Unauthorized")
     
-    for username, user in users_db.items():
-        if user["user_id"] == user_id:
-            return {
-                "user_id": user["user_id"],
-                "username": user["username"],
-                "email": user["email"]
-            }
+    if time_elapsed >= RENEWAL_THRESHOLD:
+        new_session_data = {"user_id": user_id, "timestamp": current_time}
+        new_signed_value = serializer.dumps(new_session_data)
+        
+        response.set_cookie(
+            key="session_token",
+            value=new_signed_value,
+            httponly=True,
+            secure=False,
+            max_age=SESSION_TIMEOUT
+        )
     
-    raise HTTPException(status_code=401, detail="Unauthorized")
+    return {
+        "user_id": user["user_id"],
+        "username": user["username"],
+        "email": user["email"]
+    }
