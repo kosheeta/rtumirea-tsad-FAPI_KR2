@@ -2,7 +2,8 @@ import dotenv
 dotenv.load_dotenv()
 
 import os
-from fastapi import FastAPI, HTTPException, Response, Cookie
+import re
+from fastapi import FastAPI, HTTPException, Response, Cookie, Header
 from typing import Optional
 import uuid
 import time
@@ -184,4 +185,25 @@ async def get_profile(session_token: Optional[str] = Cookie(None), response: Res
         "user_id": user["user_id"],
         "username": user["username"],
         "email": user["email"]
+    }
+
+
+@app.get("/headers")
+async def get_headers(
+    user_agent: Optional[str] = Header(None),
+    accept_language: Optional[str] = Header(None)
+):
+    if not user_agent:
+        raise HTTPException(status_code=400, detail="User-Agent header is required")
+    
+    if not accept_language:
+        raise HTTPException(status_code=400, detail="Accept-Language header is required")
+    
+    language_pattern = r"^[a-zA-Z]{2}(-[a-zA-Z]{2})?(,[a-zA-Z]{2}(-[a-zA-Z]{2})?(;q=[0-9]\.[0-9])?)*$"
+    if not re.match(language_pattern, accept_language):
+        raise HTTPException(status_code=400, detail="Invalid Accept-Language format")
+    
+    return {
+        "User-Agent": user_agent,
+        "Accept-Language": accept_language
     }
