@@ -2,9 +2,9 @@ import dotenv
 dotenv.load_dotenv()
 
 import os
-import re
+from datetime import datetime
 from fastapi import FastAPI, HTTPException, Response, Cookie, Header
-from typing import Optional
+from typing import Optional, Annotated
 import uuid
 import time
 from itsdangerous import URLSafeSerializer, BadSignature
@@ -190,20 +190,28 @@ async def get_profile(session_token: Optional[str] = Cookie(None), response: Res
 
 @app.get("/headers")
 async def get_headers(
-    user_agent: Optional[str] = Header(None),
-    accept_language: Optional[str] = Header(None)
+    user_agent: Annotated[str, Header(alias="user-agent")],
+    accept_language: Annotated[str, Header(alias="accept-language")]
 ):
-    if not user_agent:
-        raise HTTPException(status_code=400, detail="User-Agent header is required")
-    
-    if not accept_language:
-        raise HTTPException(status_code=400, detail="Accept-Language header is required")
-    
-    language_pattern = r"^[a-zA-Z]{2}(-[a-zA-Z]{2})?(,[a-zA-Z]{2}(-[a-zA-Z]{2})?(;q=[0-9]\.[0-9])?)*$"
-    if not re.match(language_pattern, accept_language):
-        raise HTTPException(status_code=400, detail="Invalid Accept-Language format")
-    
     return {
         "User-Agent": user_agent,
         "Accept-Language": accept_language
+    }
+
+
+@app.get("/info")
+async def get_info(
+    response: Response,
+    user_agent: Annotated[str, Header(alias="user-agent")],
+    accept_language: Annotated[str, Header(alias="accept-language")]
+):
+    server_time = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+    response.headers["X-Server-Time"] = server_time
+    
+    return {
+        "message": "Добро пожаловать! Ваши заголовки успешно обработаны.",
+        "headers": {
+            "User-Agent": user_agent,
+            "Accept-Language": accept_language
+        }
     }
